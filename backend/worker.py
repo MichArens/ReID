@@ -1,8 +1,13 @@
+"""
+Worker - Background video processing worker
+"""
 import os
 from multiprocessing import Process, Queue
-import time
 import asyncio
+import traceback
+
 from services.db_service import DatabaseService
+from services.reid import ReIDService
 from enums.video_process_status_enum import VideoProcessStatus
 
 
@@ -42,6 +47,9 @@ class Worker:
         db = DatabaseService()
         await db.connect()
         
+        # Initialize ReID service with database connection
+        reid_service = ReIDService(db)
+        
         print("Worker: Started and waiting for videos...")
         try:
             while True:
@@ -54,7 +62,7 @@ class Worker:
                     
                     video_id, video_path = item
                     
-                    await self._process_video(video_id, video_path, db)
+                    await self._process_video(video_id, video_path, db, reid_service)
                     
                     print(f"Worker: Finished processing {video_path}")
                     
@@ -63,11 +71,18 @@ class Worker:
                     break
                 except Exception as e:
                     print(f"Worker: Error processing video - {e}")
+                    traceback.print_exc()
         finally:
             await db.disconnect()
             print("Worker: Cleanup complete, exiting...")
     
-    async def _process_video(self, video_id: str, video_path: str, db: DatabaseService):
+    async def _process_video(
+        self,
+        video_id: str,
+        video_path: str,
+        db: DatabaseService,
+        reid_service: ReIDService
+    ):
         """Process a video file and update its status in the database"""
         try:
             # Check if file exists
@@ -83,9 +98,13 @@ class Worker:
             print(f"Worker: Processing video {video_id} - {video_path}")
             print(f"Worker: File size - {file_size} bytes ({file_size_mb:.2f} MB)")
             
-            # TODO: Add actual video processing logic here
-            # For now, just simulate processing
-            time.sleep(10)
+            # Process video with ReID and save output video with tracking visualizations
+            output_path = await reid_service.process_video(video_path, video_id, save_output_video=True)
+            
+            # Update database with output path
+            if output_path:
+                await db.update_video_output_path(video_id, output_path)
+                print(f"Worker: Output video saved to {output_path}")
             
             # Mark as completed
             await db.update_video_status(video_id, VideoProcessStatus.COMPLETED.value)
@@ -93,9 +112,10 @@ class Worker:
             
         except Exception as e:
             print(f"Worker: Error processing video {video_id} - {e}")
+            traceback.print_exc()
             # Mark as failed
             try:
                 await db.update_video_status(video_id, VideoProcessStatus.FAILED.value)
             except Exception as db_error:
                 print(f"Worker: Failed to update video status in database - {db_error}")
-
+                traceback.print_exc()

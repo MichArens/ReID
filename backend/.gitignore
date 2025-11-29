@@ -11,3 +11,5 @@ __pycache__/
 *.pyzwzw
 videos/
 *.mp4
+logs/
+*.pt
